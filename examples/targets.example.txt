@@ -1,0 +1,3 @@
+my-company-backups
+my-company-uploads
+my-company-static-assets

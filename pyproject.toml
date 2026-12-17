@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bucket-hunter"
+version = "0.1.0"
+description = "Cloud storage exposure checker for S3 / GCS / Azure Blob (read-only, stdlib-only)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Lavish Gangwar" }]
+keywords = ["security", "s3", "gcs", "azure", "cloud-storage", "bucket"]
+dependencies = []
+
+[project.scripts]
+bucket-hunter = "bucket_hunter.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["bucket_hunter*"]
