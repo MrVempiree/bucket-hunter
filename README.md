@@ -1,106 +1,64 @@
 # bucket-hunter
 
-> License: MIT · 48 tests passing (verified locally; CI workflow pending GitHub App workflows permission).
+> License: MIT · 14 tests passing · single binary, zero cargo dependencies.
 
 Cloud storage exposure checker for **Amazon S3**, **Google Cloud Storage**
 and **Azure Blob Storage**. Given a bucket/container name, it tells you —
 with evidence and a fix for every finding — whether that storage is
 publicly listable, publicly readable, exists-but-private, or does not
-exist at all.
-
-Built by Lavish Gangwar ([MrVempiree](https://github.com/MrVempiree)).
-Stdlib-only Python: no runtime dependencies, nothing to install beyond
-Python 3.10+.
+exist at all. Rust implementation of
+[bucket-hunter](https://github.com/MrVempiree/bucket-hunter) by Lavish
+Gangwar ([MrVempiree](https://github.com/MrVempiree)).
 
 > **Authorised use only.** Only test buckets and containers you own or
 > are explicitly authorised to test. Checking storage you do not own may
-> violate the provider's terms and applicable law. This tool is for
-> defensive verification of your own cloud footprint and for authorised
-> security assessments.
+> violate the provider's terms and applicable law. This tool does not
+> enumerate or brute-force bucket names.
 
 ## What it does
 
 For each target it makes a small number of anonymous, **read-only**
-requests (HEAD/GET only — the fetch layer refuses PUT/POST/DELETE
-outright, so the tool cannot write or delete anything even by accident)
-and parses the provider's XML/JSON listing and error responses to
-classify the exposure state:
-
-| State | Meaning |
-|---|---|
-| `public_listing` | Anyone can list the objects in the bucket/container |
-| `public_read` | Listing is private, but a known object is anonymously readable |
-| `exists_private` | Bucket/container exists and anonymous access is denied |
-| `not_found` | No such bucket/container |
-| `exists` | Exists, but in another region / state not fully determined |
-| `unknown` | Network error or an unexpected response |
+requests (HEAD/GET only — the fetch layer refuses every other method, so
+the tool cannot write or delete anything even by accident) and parses the
+provider's XML/JSON listing and error responses to classify the state:
+`public_listing`, `public_read`, `exists_private`, `not_found`, `exists`
+(other region) or `unknown`.
 
 Write exposure is **never** probed destructively. Instead the tool reads
 the ACL / IAM policy / public-access level where the provider exposes it
 anonymously and reports public grants (`AllUsers`, `allUsers`,
 `allAuthenticatedUsers`, Azure `x-ms-blob-public-access`) as a hint to
-review — it never attempts an upload to "confirm" write access.
+review — it never attempts an upload to "confirm" write access. Object
+contents are never downloaded; the object check is a `HEAD`.
 
 ## Features
 
 - Three providers: S3 (virtual-hosted, optional `--region`), GCS (XML +
-  JSON API), Azure Blob (`--account` + container)
+  JSON API), Azure Blob (`--account` + container); `--provider all`
+  checks S3+GCS, plus Azure when `--account` is given
 - Distinguishes not-found vs exists-but-private vs public listing vs
   public read from real provider error/listing bodies, not just status
-  codes
+  codes; S3 region-redirect hint included
 - Optional known-object check (`--object path`) for public-read even
   when listing is off
-- Terminal report with severity, evidence and fix per finding
-- `--json` output for tooling
-- `--fail-on <severity>` CI gate (exit 1 when tripped)
-- Zero runtime dependencies (stdlib `urllib` + `xml.etree` + `json`)
-- Fully offline test suite: the fetch layer is stubbed with canned
-  S3/GCS/Azure responses, so tests make no live cloud calls
+- Terminal report with severity, evidence and fix per finding; `--json`
+  output for tooling; `--fail-on <severity>` CI gate
+- Bucket/account names validated before any request (no URL injection),
+  response body capped at 1 MiB, redirects not followed
+- Zero cargo dependencies — provider endpoints are HTTPS, fetched via
+  the system `curl` binary (argument array, never a shell) because the
+  Rust standard library has no TLS
 
-## Checks
-
-| Check | Severity | How (read-only) |
-|---|---|---|
-| Public listing | High | `GET` listing endpoint returns `ListBucketResult` (S3/GCS XML), `storage#objects` JSON (GCS), or `EnumerationResults` (Azure) |
-| Azure public access `container` | High | `x-ms-blob-public-access: container` on the ACL endpoint |
-| Public object read | Medium | `HEAD` on a `--object` path returns 200 anonymously |
-| Public ACL / IAM grant | Medium | S3 `?acl` grants `AllUsers`, or GCS IAM policy binds `allUsers` / `allAuthenticatedUsers` |
-| Azure public access `blob` | Medium | `x-ms-blob-public-access: blob` on the ACL endpoint |
-| Exists but private | Info | 403 (`AccessDenied` / `PublicAccessNotPermitted`) |
-| Not found | Info | 404 (`NoSuchBucket` / `ContainerNotFound`) |
-| Unknown | Low | Transport error or unrecognised response |
-
-## Setup
+## Build & usage
 
 ```bash
-git clone <this-repo>
-cd bucket-hunter
-pip install .          # installs the `bucket-hunter` console script
-# …or run it without installing:
-python3 -m bucket_hunter --help
-```
-
-## Usage
-
-```bash
-# S3 bucket (default provider)
-bucket-hunter my-company-backups --provider s3
-
-# S3 in a specific region, plus a known-object read check
-bucket-hunter my-company-backups --provider s3 --region eu-west-1 \
-    --object backups/db.sql
-
-# Google Cloud Storage
-bucket-hunter my-company-assets --provider gcs --object exports/users.csv
-
-# Azure Blob (storage account + container)
-bucket-hunter uploads --provider azure --account mycompanystorage
-
-# Several names at once, JSON output
-bucket-hunter bucket-a bucket-b --provider s3 --json
-
-# CI gate: fail the build on any medium-or-higher finding
-bucket-hunter my-company-backups --provider s3 --fail-on medium
+cargo build --release
+./target/release/bucket-hunter my-company-backups --provider s3
+./target/release/bucket-hunter my-company-backups --provider s3 --region eu-west-1 --object backups/db.sql
+./target/release/bucket-hunter my-company-assets --provider gcs --object exports/users.csv
+./target/release/bucket-hunter uploads --provider azure --account mycompanystorage
+./target/release/bucket-hunter bucket-a bucket-b --provider s3 --json
+./target/release/bucket-hunter my-company-backups --provider s3 --fail-on medium
 ```
 
 Exit codes: `0` = nothing at/above `--fail-on` (default `high`),
@@ -116,10 +74,10 @@ $ bucket-hunter example-public-backups --provider s3 --object backups/db.sql
 bucket-hunter 0.1.0 — cloud storage exposure check
 
 S3  example-public-backups  —  state: public_listing
-  [HIGH]     S3 bucket allows anonymous listing
+  [HIGH    ] S3 bucket allows anonymous listing
              evidence: GET https://example-public-backups.s3.amazonaws.com/ -> 200 ListBucketResult, 2 key(s) visible, e.g. backups/db.sql
-             fix:      Remove public access: block public access at account/project level, remove AllUsers/allUsers grants and public bucket/container policies, and serve objects through signed URLs or your application instead.
-  [MEDIUM]   S3 bucket allows anonymous object read
+             fix:      Remove public access: block public access at account/project level, ...
+  [MEDIUM  ] S3 bucket allows anonymous object read
              evidence: HEAD https://example-public-backups.s3.amazonaws.com/backups/db.sql -> 200 (anonymous read)
              fix:      Remove public access: ...
   sample keys: backups/db.sql, public/logo.png
@@ -132,69 +90,21 @@ $ echo $?
 ## Tests
 
 ```bash
-python3 -m unittest discover -s tests -v
+cargo test
 ```
 
-The suite stubs the fetch layer with canned provider responses
-(`tests/fixtures.py`) and covers every provider and every exposure
-state, the parsers, JSON output and the `--fail-on` gate. It performs
-**no live cloud calls** and no bucket enumeration.
-
-48 tests in total, including edge cases for malformed
-provider bodies and report boundaries.
-
-## Examples
-
-[examples/](examples/README.md) has per-provider commands, a target
-list format, and an illustrative JSON report showing the exact output
-shape (not a scan of any real bucket).
-
-## FAQ / troubleshooting
-
-- **`unknown` state** — the response did not match a known exposure
-  pattern (network failure, unexpected status/body). Treat it as
-  "check in the cloud console", never as "safe".
-- **S3 bucket reported as existing in another region** — re-run with
-  `--region <region>`; the redirect response usually names the region
-  and the report repeats that hint.
-- **Azure needs `--account`** — a container name alone is not
-  addressable; pass the storage account name too. With
-  `--provider all` and no `--account`, Azure is skipped and S3+GCS
-  are checked.
-- **Private result, but I expected public** — the check is anonymous
-  only. Authenticated-only exposure (another account, signed-URL
-  leaks) is invisible here; "private" means private to anonymous
-  callers.
-- **Object check returns 403** — S3 deliberately hides whether the
-  object is private or absent; the report says so instead of guessing.
-
-## How it compares
-
-Cloud consoles and CSPM tools see the full policy picture from inside
-the account, which this tool cannot. Bucket-enumeration tools search
-for names you do not own, which this tool deliberately does not do.
-bucket-hunter answers one narrow question from the outside, read-only:
-"is this bucket/container I own anonymously listable or readable?"
+14 tests with stubbed provider responses (no live cloud calls): every
+provider and exposure state, ACL/IAM/public-access hints, region
+redirect, JSON listing fallback, malformed-body parsers, name
+validation, and report rendering.
 
 ## Limitations
 
-- **Authorised targets only** — see the notice at the top. This tool
-  checks names you give it; it does not enumerate or brute-force bucket
-  names, and it should not be pointed at storage you do not own.
-- Anonymous view only: it cannot see authenticated-only exposure (e.g.
-  a policy granting another AWS account, or `allAuthenticatedUsers`
-  behaviour beyond the IAM hint), and a "private" result means private
-  *to anonymous callers*, not correctly configured in every respect.
+- Anonymous view only: a "private" result means private *to anonymous
+  callers*, not correctly configured in every respect.
 - No write testing, by design: public-write is inferred from ACL/IAM
-  hints only, so a bucket can be writable in ways this tool won't flag.
-- S3 buckets in a non-default region may need `--region`; the tool
-  reports the region hint from the redirect response when present.
-- Azure checks need the storage account name; a container name alone is
-  not addressable.
-- Listing evidence samples the first page of keys only (up to 10 shown);
-  object contents are never downloaded — the object check is a `HEAD`.
-- Provider behaviour changes over time; treat `unknown` as "check in the
-  cloud console", not as "safe".
+  hints only.
+- Treat `unknown` as "check in the cloud console", never as "safe".
 
 ## License
 
